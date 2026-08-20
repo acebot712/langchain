@@ -293,6 +293,68 @@ def test_parameter_precedence_explicit_over_inherited(mock_llm: Any) -> None:
         assert chat.temperature == 0.5  # explicit value, not inherited 0.7
 
 
+def test_explicitly_set_falsy_parameters_are_not_overwritten(mock_llm: Any) -> None:
+    """Explicit falsy values must survive inheritance from the wrapped LLM.
+
+    `temperature=0` is the standard way to ask for deterministic decoding, so
+    silently replacing it with the LLM's value changes generation behavior with
+    no error surfaced to the caller.
+    """
+    with patch(
+        "langchain_huggingface.chat_models.huggingface.ChatHuggingFace._resolve_model_id"
+    ):
+        chat = ChatHuggingFace(llm=mock_llm, temperature=0, top_p=0, seed=0)
+        assert chat.temperature == 0  # not inherited 0.7
+        assert chat.top_p == 0  # not inherited 0.9
+        assert chat.seed == 0  # not inherited 42
+
+
+def test_explicitly_set_false_boolean_is_not_overwritten(mock_llm: Any) -> None:
+    """`streaming=False` must not be replaced by the LLM's `streaming=True`."""
+    with patch(
+        "langchain_huggingface.chat_models.huggingface.ChatHuggingFace._resolve_model_id"
+    ):
+        chat = ChatHuggingFace(llm=mock_llm, streaming=False)
+        assert chat.streaming is False  # not inherited True
+
+
+def test_explicit_none_still_inherits(mock_llm: Any) -> None:
+    """Test an explicit `None` is treated as unset, matching the sibling mapping.
+
+    `None` is this class's "no value" marker, so passing it explicitly must not
+    suppress inheritance - only a real value does.
+    """
+    with patch(
+        "langchain_huggingface.chat_models.huggingface.ChatHuggingFace._resolve_model_id"
+    ):
+        chat = ChatHuggingFace(llm=mock_llm, temperature=None)
+        assert chat.temperature == 0.7  # inherited, as before
+
+
+def test_falsy_llm_properties_are_inherited(mock_llm: Any) -> None:
+    """A falsy value on the LLM is still a set value and must be inherited."""
+    mock_llm.temperature = 0
+    mock_llm.seed = 0
+
+    with patch(
+        "langchain_huggingface.chat_models.huggingface.ChatHuggingFace._resolve_model_id"
+    ):
+        chat = ChatHuggingFace(llm=mock_llm)
+        assert chat.temperature == 0
+        assert chat.seed == 0
+
+
+def test_stop_accepts_field_name_and_alias(mock_llm: Any) -> None:
+    """`stop` and its `stop_sequences` alias must both populate the field."""
+    with patch(
+        "langchain_huggingface.chat_models.huggingface.ChatHuggingFace._resolve_model_id"
+    ):
+        by_name = ChatHuggingFace(llm=mock_llm, stop=["###"])
+        by_alias = ChatHuggingFace(llm=mock_llm, stop_sequences=["###"])
+        assert by_name.stop == ["###"]
+        assert by_alias.stop == ["###"]
+
+
 def test_inheritance_with_no_llm_properties(mock_llm: Any) -> None:
     """Test inheritance when LLM doesn't have expected properties."""
     # Remove some properties from mock

@@ -66,7 +66,7 @@ from langchain_core.utils.function_calling import (
     convert_to_openai_tool,
 )
 from langchain_core.utils.pydantic import is_basemodel_subclass
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import Self
 
 from langchain_huggingface._version import __version__
@@ -528,6 +528,8 @@ class ChatHuggingFace(BaseChatModel):
     model_kwargs: dict[str, Any] = Field(default_factory=dict)
     """Holds any model parameters valid for `create` call not explicitly specified."""
 
+    model_config = ConfigDict(populate_by_name=True)
+
     def __init__(self, **kwargs: Any):
         super().__init__(**kwargs)
 
@@ -551,13 +553,22 @@ class ChatHuggingFace(BaseChatModel):
             "stop": "stop_sequences",
         }
 
-        # Inherit properties from LLM and not explicitly set here
+        # Inherit properties from LLM and not explicitly set here. A field counts
+        # as set only when the caller passed it *and* passed something other than
+        # `None`, so an explicit falsy value (`temperature=0`, `streaming=False`)
+        # is preserved while an unset field - or an explicit `None` - still
+        # inherits. `streaming` defaults to `False` rather than `None`, so its
+        # value alone cannot distinguish the two cases.
         for chat_prop, llm_prop in property_mappings.items():
-            if hasattr(self.llm, llm_prop):
-                llm_value = getattr(self.llm, llm_prop)
-                chat_value = getattr(self, chat_prop, None)
-                if not chat_value and llm_value:
-                    setattr(self, chat_prop, llm_value)
+            if not hasattr(self.llm, llm_prop):
+                continue
+            explicitly_set = (
+                chat_prop in self.model_fields_set
+                and getattr(self, chat_prop, None) is not None
+            )
+            llm_value = getattr(self.llm, llm_prop)
+            if not explicitly_set and llm_value is not None:
+                setattr(self, chat_prop, llm_value)
 
         # Handle special cases for HuggingFaceEndpoint
         if _is_huggingface_endpoint(self.llm):
