@@ -1,5 +1,7 @@
 """Unit tests for ToolCallLimitMiddleware."""
 
+from typing import Literal
+
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolCall, ToolMessage
 from langchain_core.tools import tool
@@ -158,6 +160,75 @@ def test_middleware_unit_functionality() -> None:
     assert "Do not" in tool_msg.content, (
         "Tool message should include 'Do not' instruction for both run and thread limits"
     )
+
+
+def test_middleware_end_behavior_skips_already_answered_tool_calls() -> None:
+    """Test 'end' behavior does not re-answer tool calls that already have a result.
+
+    Structured output handling and other middleware (e.g. human-in-the-loop
+    rejections) can write a `ToolMessage` for some of the last `AIMessage`'s tool
+    calls before this hook runs. Emitting a second `ToolMessage` for the same
+    `tool_call_id` produces a history that providers reject, and it is persisted
+    by the checkpointer.
+    """
+    middleware = ToolCallLimitMiddleware(tool_name="search", thread_limit=1, exit_behavior="end")
+    runtime = None
+
+    state = ToolCallLimitState(
+        messages=[
+            AIMessage(
+                "Response",
+                tool_calls=[
+                    {"name": "search", "args": {}, "id": "1"},
+                    {"name": "calculator", "args": {}, "id": "2"},
+                ],
+            ),
+            ToolMessage(content="already handled", tool_call_id="2", name="calculator"),
+        ],
+        thread_tool_call_count={"search": 1},
+        run_tool_call_count={"search": 1},
+    )
+
+    result = middleware.after_model(state, runtime)  # type: ignore[arg-type]
+    assert result is not None
+    assert result["jump_to"] == "end"
+
+    tool_messages = [msg for msg in result["messages"] if isinstance(msg, ToolMessage)]
+    emitted_ids = [msg.tool_call_id for msg in tool_messages]
+    assert emitted_ids == ["1"], "Only the blocked call needs a message; '2' already has one"
+    assert len(emitted_ids) == len(set(emitted_ids)), "No duplicate tool_call_ids"
+
+
+@pytest.mark.parametrize("exit_behavior", ["end", "continue"])
+def test_middleware_skips_blocked_tool_call_that_already_has_result(
+    exit_behavior: Literal["continue", "end"],
+) -> None:
+    """Test a blocked tool call is not re-answered when it already has a result.
+
+    A call can be both blocked by the limit and already answered elsewhere - a
+    `HumanInTheLoopMiddleware` rejection writes its `ToolMessage` before this hook
+    runs. Emitting the limit message anyway would put two results under one
+    `tool_call_id`. This path is shared by both exit behaviors.
+    """
+    middleware = ToolCallLimitMiddleware(
+        tool_name="search", thread_limit=1, exit_behavior=exit_behavior
+    )
+    runtime = None
+
+    state = ToolCallLimitState(
+        messages=[
+            AIMessage("Response", tool_calls=[{"name": "search", "args": {}, "id": "1"}]),
+            ToolMessage(content="User rejected the tool call", tool_call_id="1", name="search"),
+        ],
+        thread_tool_call_count={"search": 1},
+        run_tool_call_count={"search": 1},
+    )
+
+    result = middleware.after_model(state, runtime)  # type: ignore[arg-type]
+    assert result is not None
+
+    tool_messages = [msg for msg in result["messages"] if isinstance(msg, ToolMessage)]
+    assert tool_messages == [], "The call already has a result; a second one is invalid"
 
 
 def test_middleware_end_behavior_with_unrelated_parallel_tool_calls() -> None:
