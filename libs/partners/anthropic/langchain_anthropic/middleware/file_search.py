@@ -219,8 +219,11 @@ class StateFileSearchMiddleware(AgentMiddleware):
 
                 Returns `'No files found'` if no matches.
         """
-        # Normalize base path
+        # Normalize base path. A trailing slash would make the `base_path + "/"`
+        # prefix checks below look for a doubled separator and match nothing,
+        # and models routinely pass directory paths as `/src/`.
         base_path = path if path.startswith("/") else "/" + path
+        base_path = base_path.rstrip("/") or "/"
 
         # Get files from state
         files = cast("dict[str, Any]", state.get(self.state_key, {}))
@@ -282,8 +285,11 @@ class StateFileSearchMiddleware(AgentMiddleware):
 
                 Returns `'No matches found'` if no results.
         """
-        # Normalize base path
+        # Normalize base path. A trailing slash would make the `base_path + "/"`
+        # prefix checks below look for a doubled separator and match nothing,
+        # and models routinely pass directory paths as `/src/`.
         base_path = path if path.startswith("/") else "/" + path
+        base_path = base_path.rstrip("/") or "/"
 
         # Compile regex pattern (for validation)
         try:

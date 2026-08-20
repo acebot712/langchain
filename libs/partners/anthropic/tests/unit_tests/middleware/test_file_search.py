@@ -400,6 +400,69 @@ class TestFilesystemGrepSearch:
         assert "/src/main.py" in result
         assert "/tests/test.py" not in result
 
+    def test_grep_path_with_trailing_slash(self) -> None:
+        """Test grep scoped to a path is unaffected by a trailing slash.
+
+        Models routinely emit directory paths as `/src/`, and a trailing slash
+        must not silently narrow the search to nothing.
+        """
+        middleware = StateFileSearchMiddleware()
+
+        state: AnthropicToolsState = {
+            "messages": [],
+            "text_editor_files": {
+                "/app/config.txt": {
+                    "content": ["service=web"],
+                    "created_at": "2025-01-01T00:00:00",
+                    "modified_at": "2025-01-01T00:00:00",
+                },
+                "/app-secret/creds.txt": {
+                    "content": ["service=leak"],
+                    "created_at": "2025-01-01T00:00:00",
+                    "modified_at": "2025-01-01T00:00:00",
+                },
+            },
+        }
+
+        for path in ("/app", "/app/", "app/"):
+            result = middleware._handle_grep_search(
+                pattern="service",
+                path=path,
+                include=None,
+                output_mode="files_with_matches",
+                state=state,
+            )
+
+            assert isinstance(result, str)
+            assert "/app/config.txt" in result, path
+            # The sibling directory stays excluded for every spelling.
+            assert "/app-secret/creds.txt" not in result, path
+
+    def test_glob_path_with_trailing_slash(self) -> None:
+        """Test glob scoped to a path is unaffected by a trailing slash."""
+        middleware = StateFileSearchMiddleware()
+
+        state: AnthropicToolsState = {
+            "messages": [],
+            "text_editor_files": {
+                "/app/config.txt": {
+                    "content": ["service=web"],
+                    "created_at": "2025-01-01T00:00:00",
+                    "modified_at": "2025-01-01T00:00:00",
+                },
+            },
+        }
+
+        for path in ("/app", "/app/", "app/"):
+            result = middleware._handle_glob_search(
+                pattern="*.txt",
+                path=path,
+                state=state,
+            )
+
+            assert isinstance(result, str)
+            assert "/app/config.txt" in result, path
+
     def test_grep_excludes_sibling_directory(self) -> None:
         """Test grep scoped to a path excludes sibling directories sharing a prefix."""
         middleware = StateFileSearchMiddleware()
